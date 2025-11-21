@@ -1,0 +1,207 @@
+# Evallo - Tutoring Business Automation - Assignment Reference Document ## Human Resource Management System (HRMS) --- # 1. Objective - Build a simple **Human Resource Management System (HRMS)** with: - a React frontend (UI) and a Node.js backend (API), - a SQL database to persist employees, teams, organisations and relations, - authentication (users must create an organisation account and sign in), - full CRUD for employees and teams, - employee ↔ team many-to-many relationship, - operation logging (login/logout, create/update/delete, assignments) for audit trail. --- # 2. Technical requirements **Languages & frameworks** - Backend: Node.js (v18+) + Express. - Frontend: React (create-react-app / Vite). - Database: PostgreSQL or MySQL (choose one). - ORM (recommended): Sequelize, TypeORM, or Knex for easier SQL handling. - Authentication: JSON Web Tokens (JWT) + bcrypt for password hashing. - Optional: dotenv for env variables, nodemon for hot reload (dev). **Tools** - Git (version control) - Code editor (VS Code) - Postman or curl (API testing) - Terminal / Node package manager (npm or yarn) - (Optional) Docker & docker-compose if you prefer containerized DB **Hardware / OS** - Any modern desktop with Node + DB installed. Minimum 4GB RAM recommended. **Files / ports** - Backend default port: 5000 - Frontend default port: 3000 --- # 3. Step-by-step instructions Each step has short, actionable tasks. Do the steps in order. 1. Read the assignment requirements carefully. (Employees, teams, many-to-many, auth, org account, logging). 2. Decide DB (Postgres recommended) and ORM (Sequelize recommended for beginners). --- ## Step 1 — Setup environment **Backend** 1. Create project folder: mkdir hrms && cd hrms. 2. Init Node project: npm init -y. 3. Install dependencies: - npm i express pg sequelize sequelize-cli bcrypt jsonwebtoken dotenv - npm i -D nodemon (dev) 4. Create .env with placeholders:
+PORT=5000
+    DB_HOST=localhost
+    DB_PORT=5432
+    DB_USER=youruser
+    DB_PASS=yourpass
+    DB_NAME=hrms_db
+    JWT_SECRET=some_long_secret
+5. Setup basic Express server file src/index.js. **Frontend** 1. In root: npx create-react-app frontend (or npm create vite@latest frontend -- --template react). 2. Inside frontend, install axios or use fetch: npm i axios. --- ## Step 2 — Database & schema design **Core tables** - users (people who log in; belong to organisation) - organisations (one per company) - employees (employee records) - teams - employee_teams (join table for many-to-many) - logs (audit trail) - (Optional) roles or permissions **Example SQL schema (concise)**
+sql
+-- organisations
+CREATE TABLE organisations (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP DEFAULT now()
+);
+
+-- users
+CREATE TABLE users (
+  id SERIAL PRIMARY KEY,
+  organisation_id INT REFERENCES organisations(id),
+  email VARCHAR(255) UNIQUE NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  name VARCHAR(255),
+  created_at TIMESTAMP DEFAULT now()
+);
+
+-- employees
+CREATE TABLE employees (
+  id SERIAL PRIMARY KEY,
+  organisation_id INT REFERENCES organisations(id),
+  first_name VARCHAR(100),
+  last_name VARCHAR(100),
+  email VARCHAR(255),
+  phone VARCHAR(50),
+  created_at TIMESTAMP DEFAULT now()
+);
+
+-- teams
+CREATE TABLE teams (
+  id SERIAL PRIMARY KEY,
+  organisation_id INT REFERENCES organisations(id),
+  name VARCHAR(255) NOT NULL,
+  description TEXT,
+  created_at TIMESTAMP DEFAULT now()
+);
+
+-- join table employee_teams
+CREATE TABLE employee_teams (
+  id SERIAL PRIMARY KEY,
+  employee_id INT REFERENCES employees(id) ON DELETE CASCADE,
+  team_id INT REFERENCES teams(id) ON DELETE CASCADE,
+  assigned_at TIMESTAMP DEFAULT now()
+);
+
+-- logs
+CREATE TABLE logs (
+  id SERIAL PRIMARY KEY,
+  organisation_id INT,
+  user_id INT,
+  action VARCHAR(255),
+  meta JSONB,
+  timestamp TIMESTAMP DEFAULT now()
+);
+**Notes** - Include organisation_id in employee/team rows so one org’s data is isolated. - Use JSONB (Postgres) for flexible metadata in logs. --- ## Step 3 — Backend scaffolding & DB integration 1. Configure DB connection using environment variables. 2. If using Sequelize: - npx sequelize-cli init - Create models and migrations for tables above. 3. Create repository / model files for User, Organisation, Employee, Team, EmployeeTeam, Log. **Backend folder examples**
+/backend
+  /src
+    /models
+    /controllers
+    /routes
+    /middlewares
+    index.js
+    db.js
+1. Create seed script to create a test organisation + admin user. --- ## Step 4 — Authentication & organisation creation 1. **Organisation signup** endpoint: - POST /api/auth/register — body: { orgName, adminName, email, password } - Create organisation record, create user with hashed password, return JWT. - Log action: [TIMESTAMP] User '<user_id>' created organisation <org_id>. 2. **Login**: - POST /api/auth/login — find user by email + org, verify password, return JWT. - Log login action: [TIMESTAMP] User '<user_id>' logged in. 3. **Middleware**: authMiddleware extracts JWT, validates, loads req.user and req.organisation_id. 4. All data-modifying endpoints must use authMiddleware and ensure organisation_id matches. **Auth snippets (concept)**
+jsx
+// hash
+const hash = await bcrypt.hash(password, 10);
+// compare
+const match = await bcrypt.compare(password, user.password_hash);
+
+// generate JWT
+const token = jwt.sign({ userId: user.id, orgId: user.organisation_id }, process.env.JWT_SECRET, { expiresIn:'8h' });
+--- ## Step 5 — CRUD APIs Create RESTful APIs for Employees & Teams (protected routes). **Suggested endpoints** - Employees - GET /api/employees — list all employees for org - GET /api/employees/:id - POST /api/employees — create - PUT /api/employees/:id — update - DELETE /api/employees/:id — delete - Teams - GET /api/teams, POST /api/teams, PUT /api/teams/:id, DELETE /api/teams/:id - Team assignment - POST /api/teams/:teamId/assign — body { employeeId } or batch { employeeIds: [] } - DELETE /api/teams/:teamId/unassign — remove assignment **Each route should** - Validate input (lightweight validation). - Ensure organisation_id ownership. - Insert a log row describing the action (who did what, ids involved). **Logging example (concept)**
+jsx
+await Log.create({
+  organisation_id: req.user.orgId,
+  user_id: req.user.userId,
+  action: 'assigned_employee_to_team',
+  meta: { employeeId, teamId }
+});
+--- ## Step 6 — Frontend basics **Scaffold** 1. cd frontend && npm start. 2. Create pages: Login, RegisterOrganisation, Dashboard, Employees, Teams, EmployeeForm, TeamForm. **Data flow** - Store JWT in memory or localStorage (for assignment-level: localStorage is ok; note: for production use httpOnly cookies). - Use axios or fetch to call backend with Authorization: Bearer <token>. **React component example (concept)**
+jsx
+// use fetch to get employees
+useEffect(() => {
+  fetch('/api/employees', { headers: { Authorization: `Bearer ${token}` }})
+    .then(res => res.json())
+    .then(setEmployees);
+}, []);
+**UI tips (beginner)** - Keep UI minimal: a list view with "Add", "Edit", "Delete" buttons. - Team list card shows team name + assigned employee count. - Employee detail shows teams they belong to and ability to assign/unassign. --- ## Step 7 — Team assignment UI flow 1. In an Employee detail modal, show checkbox list of teams (teams for the org). 2. On submit, call POST /api/teams/:teamId/assign or dedicated PUT /api/employees/:id/teams. 3. After successful response, refresh employee and team lists. --- ## Step 8 — Logging & audit 1. Every CRUD or auth event writes a logs entry (server-side). 2. Create GET /api/logs (admin-only) to view logs (with filters: user, action, date). 3. Sample log entry (stored in meta):
+json
+{
+  "action": "employee_created",
+  "user_id": 5,
+  "meta": { "employee_id": 17, "first_name": "Alice" },
+  "timestamp": "2025-11-20T10:00:00Z"
+}
+--- ## Step 10 — deployment notes 1. Add README with setup instructions (how to run DB migrations, start backend, start frontend). 2. Add seed script for sample data. 3. (Optional) Dockerize: - docker-compose.yml with services: db, backend, frontend. 4. Deployment options: - Backend: Heroku, Render, Railway, or VPS. Provide DB credentials via env vars. - Frontend: Vercel / Netlify. --- ## 4. Project structure
+hrms/
+├─ backend/
+│  ├─ src/
+│  │  ├─ controllers/
+│  │  │   ├─ authController.js
+│  │  │   ├─ employeeController.js
+│  │  │   └─ teamController.js
+│  │  ├─ middlewares/
+│  │  │   ├─ authMiddleware.js
+│  │  │   └─ errorHandler.js
+│  │  ├─ models/
+│  │  │   ├─ organisation.js
+│  │  │   ├─ user.js
+│  │  │   ├─ employee.js
+│  │  │   ├─ team.js
+│  │  │   ├─ employeeTeam.js
+│  │  │   └─ log.js
+│  │  ├─ routes/
+│  │  │   ├─ auth.js
+│  │  │   ├─ employees.js
+│  │  │   └─ teams.js
+│  │  ├─ db.js
+│  │  └─ index.js
+│  ├─ package.json
+│  └─ .env
+├─ frontend/
+│  ├─ src/
+│  │  ├─ pages/
+│  │  │   ├─ Login.jsx
+│  │  │   ├─ RegisterOrg.jsx
+│  │  │   ├─ Employees.jsx
+│  │  │   └─ Teams.jsx
+│  │  ├─ components/
+│  │  │   ├─ EmployeeForm.jsx
+│  │  │   └─ TeamForm.jsx
+│  │  └─ services/
+│  │      └─ api.js   // axios wrapper to inject token
+│  └─ package.json
+└─ README.md
+--- # 5. Example code snippets ### 5.1 Basic Express route (employees)
+jsx
+// src/routes/employees.js
+const express = require('express');
+const router = express.Router();
+const { authMiddleware } = require('../middlewares/authMiddleware');
+const { createEmployee, listEmployees } = require('../controllers/employeeController');
+
+router.use(authMiddleware);
+router.get('/', listEmployees);          // GET /api/employees
+router.post('/', createEmployee);        // POST /api/employees
+
+module.exports = router;
+### 5.2 Simple controller pattern (create employee)
+jsx
+// src/controllers/employeeController.js (concept)
+async function createEmployee(req, res) {
+  const { first_name, last_name, email } = req.body;
+  const orgId = req.user.orgId;
+  // Example using Sequelize
+  const employee = await Employee.create({ first_name, last_name, email, organisation_id: orgId });
+  // create log
+  await Log.create({ organisation_id: orgId, user_id: req.user.userId, action: 'employee_created', meta: { employeeId: employee.id }});
+  return res.status(201).json(employee);
+}
+### 5.3 Auth middleware (sketch)
+jsx
+// src/middlewares/authMiddleware.js
+const jwt = require('jsonwebtoken');
+module.exports.authMiddleware = (req, res, next) => {
+  const auth = req.headers.authorization || '';
+  const token = auth.split(' ')[1];
+  if (!token) return res.status(401).json({ message: 'No token' });
+  const payload = jwt.verify(token, process.env.JWT_SECRET);
+  req.user = { userId: payload.userId, orgId: payload.orgId };
+  next();
+};
+### 5.4 React fetch + auth header
+jsx
+// src/services/api.js
+import axios from 'axios';
+const api = axios.create({ baseURL: process.env.REACT_APP_API_BASE });
+api.interceptors.request.use(config => {
+  const token = localStorage.getItem('token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+export default api;
+### 5.5 Assign employee to team (frontend approach)
+jsx
+// call to assign
+await api.post(`/teams/${teamId}/assign`, { employeeId });
+### 5.6 Minimal log insertion (node)
+jsx
+await Log.create({
+  organisation_id: req.user.orgId,
+  user_id: req.user.userId,
+  action: 'team_deleted',
+  meta: { teamId }
+});
+--- Good luck and happy coding! 🚀
